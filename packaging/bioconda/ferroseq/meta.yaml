@@ -47,7 +47,7 @@ test:
     - pip
 
 about:
-  home: https://github.com/OWNER/ferroseq
+  home: https://github.com/cblly/ferroseq
   license: MIT
   license_family: MIT
   license_file:
@@ -61,8 +61,8 @@ about:
     compiled Rust running inside the Polars engine. It also provides streaming
     FASTA/FASTQ readers and writers, seqkit-compatible summary statistics, and a
     `ferroseq` command-line tool (stats, grep, filter, trim, convert, fx2tab).
-  dev_url: https://github.com/OWNER/ferroseq
-  doc_url: https://github.com/OWNER/ferroseq#readme
+  dev_url: https://github.com/cblly/ferroseq
+  doc_url: https://github.com/cblly/ferroseq#readme
 
 extra:
   # Upstream CI builds and tests wheels for Linux aarch64 and Apple Silicon from the same crates.
@@ -70,4 +70,4 @@ extra:
     - linux-aarch64
     - osx-arm64
   recipe-maintainers:
-    - YOUR_GITHUB_HANDLE
+    - cblly

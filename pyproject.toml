@@ -29,8 +29,8 @@ pandas = ["pandas>=2.0", "pyarrow>=14"]
 test = ["pytest>=8", "biopython>=1.80", "pandas>=2.0", "pyarrow>=14"]
 
 [project.urls]
-Homepage = "https://github.com/OWNER/ferroseq"
-Issues = "https://github.com/OWNER/ferroseq/issues"
+Homepage = "https://github.com/cblly/ferroseq"
+Issues = "https://github.com/cblly/ferroseq/issues"
 
 [tool.maturin]
 python-source = "python"

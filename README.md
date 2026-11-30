@@ -180,11 +180,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to add a kernel (about 30 lines across th
 
 ## Releasing
 
-1. Create the GitHub repository and replace `OWNER` in `pyproject.toml`, `crates/ferroseq-core/Cargo.toml`
-   and `packaging/bioconda/ferroseq/meta.yaml`.
-2. On PyPI, add a *trusted publisher* (owner/repo, workflow `release.yml`, environment `pypi`).
-3. Bump the version in `Cargo.toml`, tag and push: `git tag v0.1.0 && git push --tags`.
-4. Submit the Bioconda recipe: see [packaging/bioconda/README.md](packaging/bioconda/README.md).
+1. Bump the version in `Cargo.toml` and date the entry in `CHANGELOG.md`.
+2. Tag and push, e.g. `git tag v0.2.0 && git push origin v0.2.0`. The release workflow builds and tests wheels
+   and uploads them to PyPI via trusted publishing (workflow `release.yml`, environment `pypi`).
+3. Bioconda's autobump bot opens the version-update PR for the recipe; see
+   [packaging/bioconda/README.md](packaging/bioconda/README.md).
 
 ## License
 
