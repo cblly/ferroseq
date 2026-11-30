@@ -1,0 +1,48 @@
+[build-system]
+requires = ["maturin>=1.8,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "ferroseq"
+dynamic = ["version"]
+description = "Fast, vectorised biological sequence analysis for Polars and pandas, powered by Rust."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "ferroseq contributors" }]
+keywords = ["bioinformatics", "polars", "pandas", "dna", "fasta", "fastq", "genomics", "rust"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Operating System :: OS Independent",
+]
+dependencies = ["polars>=2.2"]
+
+[project.scripts]
+ferroseq = "ferroseq.cli:main"
+
+[project.optional-dependencies]
+pandas = ["pandas>=2.0", "pyarrow>=14"]
+test = ["pytest>=8", "biopython>=1.80", "pandas>=2.0", "pyarrow>=14"]
+
+[project.urls]
+Homepage = "https://github.com/OWNER/ferroseq"
+Issues = "https://github.com/OWNER/ferroseq/issues"
+
+[tool.maturin]
+python-source = "python"
+module-name = "ferroseq._internal"
+bindings = "pyo3"
+profile = "release"
+exclude = [
+    { path = "dist/**", format = "sdist" },
+    { path = "bench/data/**", format = "sdist" },
+    { path = "python/ferroseq/*.so", format = "sdist" },
+    { path = "python/ferroseq/*.pyd", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

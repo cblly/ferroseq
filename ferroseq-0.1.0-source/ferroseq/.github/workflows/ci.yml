@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test -p ferroseq-core
+
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test (fast-compile profile)
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ -f .venv/Scripts/activate ]; then source .venv/Scripts/activate; else source .venv/bin/activate; fi
+          pip install maturin "polars>=2.2" pytest biopython pandas pyarrow
+          maturin develop --profile ci
+          pytest
+
+  seqkit-compat:
+    # Compare `stats` and `grep -m` against the real seqkit from Bioconda.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: seqkit
+          create-args: seqkit
+          condarc: |
+            channels: [conda-forge, bioconda]
+      - name: Build and run the seqkit comparison tests
+        shell: bash
+        run: |
+          python -m venv .venv && source .venv/bin/activate
+          pip install maturin "polars>=2.2" pytest biopython pandas pyarrow
+          maturin develop --profile ci
+          SEQKIT="$MAMBA_ROOT_PREFIX/envs/seqkit/bin/seqkit" pytest tests/test_stats.py tests/test_streaming_and_motifs.py -v

@@ -1,0 +1,19 @@
+[package]
+name = "ferroseq-core"
+version = "0.1.0"
+edition = "2021"
+description = "Fast, allocation-light kernels for biological sequences (DNA/RNA/protein): GC content, reverse complement, translation, IUPAC motif search, k-mers, quality scores, FASTA/FASTQ reading."
+license = "MIT"
+repository = "https://github.com/OWNER/ferroseq"
+readme = "README.md"
+keywords = ["bioinformatics", "dna", "fasta", "fastq", "genomics"]
+categories = ["science", "algorithms"]
+
+[features]
+default = ["io"]
+io = ["dep:needletail", "dep:flate2"]
+
+[dependencies]
+needletail = { version = "0.7", default-features = false, features = ["flate2"], optional = true }
+# zlib-rs: pure-Rust, much faster inflate than the default miniz_oxide backend (no C toolchain needed)
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"], optional = true }
