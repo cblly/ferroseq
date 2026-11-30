@@ -109,7 +109,7 @@ fn resolve_residue_set(set: u32) -> u8 {
 #[inline]
 pub fn translate_into(seq: &[u8], aas: &[u8; 64], to_stop: bool, out: &mut Vec<u8>) {
     out.reserve(seq.len() / 3);
-    for codon in seq.chunks_exact(3) {
+    for codon in seq.as_chunks::<3>().0 {
         let aa = translate_codon(codon, aas);
         if to_stop && aa == b'*' {
             break;
