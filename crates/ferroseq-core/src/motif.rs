@@ -148,7 +148,8 @@ impl Motif {
         if seq.len() < m {
             return;
         }
-        let high = 1u64 << (m - 1);
+        // Only the bitap paths (motifs <= 64 bp) use `high`; avoid an overflowing shift otherwise.
+        let high = if m <= 64 { 1u64 << (m - 1) } else { 0 };
         if self.max_mismatches > 0 {
             if let Some(tf) = &self.fwd_tab {
                 let k = self.max_mismatches;
