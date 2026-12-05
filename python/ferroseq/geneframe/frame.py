@@ -188,6 +188,12 @@ def _is_gzip(path: Path) -> bool:
         return f.read(2) == b"\x1f\x8b"
 
 
+def _read_text(path: Path) -> str:
+    """Read a text file, decompressing if it is gzipped."""
+    raw = gzip.open(path, "rb").read() if _is_gzip(path) else path.read_bytes()
+    return raw.decode("utf-8")
+
+
 # ===================================================================== Chromosome
 class Chromosome:
     """One chromosome of a :class:`GeneFrame`. Edit it with the methods below; every edit is logged.
@@ -720,6 +726,143 @@ class GeneFrame:
         meta.setdefault("reason", f"copy of {feature}")
         strand = "-" if orientation == "flip" else "+"
         return self.copy_region(f["chrom"], f["start"], f["end"], dest, pos, strand=strand, **meta)
+
+    def translocate(
+        self, source: str, start: int, end: int, dest: str, pos: int, *, strand: str = "+", **meta: Any
+    ) -> list[int]:
+        """Move (cut and paste) ``source[start, end)`` into ``dest`` before ``pos``.
+
+        Unlike :meth:`copy_region`, the bases are removed from the source. ``dest`` may be ``source``
+        (as long as ``pos`` is not inside the region being moved). ``strand="-"`` pastes the reverse
+        complement. Recorded as two edits (an insert with a ``source`` column, then a delete), so
+        ``undo(2)`` reverses it. Returns both edit ids.
+        """
+        src, dst = self[source], self[dest]
+        if end <= start:
+            raise ValueError("translocate needs end > start")
+        src._check_span(start, end)
+        dst._check_span(pos, pos)
+        meta.setdefault("reason", f"translocation of {src.name}:{start}-{end}({strand})")
+        length = end - start
+        if src is dst:
+            if start <= pos <= end:
+                raise ValueError("cannot move a region into itself")
+            copy_id = self.copy_region(source, start, end, dest, pos, strand=strand, **meta)
+            del_start = start + length if pos < start else start  # the insert shifted the region
+            del_id = dst.delete(del_start, del_start + length, **meta)
+        else:
+            copy_id = self.copy_region(source, start, end, dest, pos, strand=strand, **meta)
+            del_id = src.delete(start, end, **meta)
+        return [copy_id, del_id]
+
+    def mask_region(self, chrom: str, start: int, end: int, *, style: str = "soft", **meta: Any) -> int:
+        """Mask ``[start, end)``: ``style="soft"`` lowercases the bases (as repeat maskers do),
+        ``style="hard"`` replaces them with ``N``. Logged like any edit, and reversible. Returns
+        the edit id.
+        """
+        c = self[chrom]
+        if end <= start:
+            raise ValueError("mask needs end > start")
+        c._check_span(start, end)
+        current = c._pieces().slice(start, end)
+        if style == "soft":
+            new = current.lower()
+        elif style == "hard":
+            new = b"N" * (end - start)
+        else:
+            raise ValueError("style must be 'soft' or 'hard'")
+        meta.setdefault("reason", f"{style} mask")
+        return self._edit(c, "substitute", start, end, new, None, meta)
+
+    def find_sites(
+        self, chrom: str, motif: str, *, both_strands: bool = False, max_mismatches: int = 0
+    ) -> pl.DataFrame:
+        """Find every occurrence of an IUPAC ``motif`` on a chromosome (its current sequence).
+
+        Returns a DataFrame ``chrom``, ``start``, ``end``, ``strand``, ``matched`` (the bases found),
+        0-based and sorted by position. Use it to map restriction sites, locate CRISPR target or PAM
+        sites, or screen for a motif. ``both_strands`` also searches the reverse strand;
+        ``max_mismatches`` allows that many substitutions (IUPAC and mismatch search run in Rust).
+        """
+        motif_b = _as_bytes(motif, "motif")
+        seq = self[chrom].fetch()
+        frame = pl.DataFrame({"sequence": [seq]})
+
+        def positions(query: str) -> list[int]:
+            expr = pl.col("sequence").seq.motif_positions(
+                query, both_strands=False, max_mismatches=max_mismatches
+            )
+            return frame.select(expr).to_series()[0].to_list()
+
+        n = len(motif_b)
+        fwd = set(positions(motif))
+        rows = [(p, "+") for p in fwd]
+        if both_strands:
+            rc = reverse_complement(motif_b).decode("ascii")
+            rows += [(p, "-") for p in positions(rc) if p not in fwd]
+        rows.sort()
+        return pl.DataFrame(
+            {
+                "chrom": [self[chrom].name] * len(rows),
+                "start": [p for p, _ in rows],
+                "end": [p + n for p, _ in rows],
+                "strand": [s for _, s in rows],
+                "matched": [seq[p : p + n] for p, _ in rows],
+            },
+            schema={"chrom": pl.String, "start": pl.Int64, "end": pl.Int64, "strand": pl.String, "matched": pl.String},
+        )
+
+    def apply_vcf(self, path: PathLike, *, on_unknown: str = "warn", check_ref: bool = True) -> int:
+        """Apply the variants in a VCF file as edits, in reference coordinates.
+
+        Each record becomes a ``replace`` of ``REF`` by ``ALT`` at ``POS``. Variants on each
+        chromosome are applied from the 3' end back, so a variant's ``POS`` always lands at the
+        right place whatever earlier (upstream) variants did. ``CHROM`` is matched against chromosome
+        names and aliases. Multi-allelic records use the first ``ALT`` (with a warning). With
+        ``check_ref`` the ``REF`` bases are verified against the sequence. Returns variants applied.
+
+        This is the inverse of :meth:`to_vcf`: ``gf.to_vcf(p)`` then ``fresh.apply_vcf(p)`` on the
+        same reference reproduces ``gf``'s sequences.
+        """
+        alias = {**self._alias_map(), **{n: n for n in self._chroms}}
+        variants: dict[str, list[tuple[int, str, str, str]]] = {}
+        unknown: set[str] = set()
+        multiallelic = 0
+        for line in _read_text(Path(path)).splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 5:
+                continue
+            chrom_name, pos_s, _id, ref, alt = parts[:5]
+            name = alias.get(chrom_name)
+            if name is None:
+                unknown.add(chrom_name)
+                continue
+            if alt in (".", "", "*"):
+                continue
+            if "," in alt:
+                multiallelic += 1
+                alt = alt.split(",")[0]
+            variants.setdefault(name, []).append((int(pos_s) - 1, _id, ref.upper(), alt.upper()))
+        if unknown:
+            msg = f"VCF has variants on sequences not in this GeneFrame: {sorted(unknown)}"
+            if on_unknown == "error":
+                raise KeyError(msg)
+            if on_unknown == "warn":
+                warnings.warn(msg, stacklevel=2)
+        if multiallelic:
+            warnings.warn(f"{multiallelic} multi-allelic records: used the first ALT of each", stacklevel=2)
+        applied = 0
+        for name, recs in variants.items():
+            chrom = self[name]
+            for pos0, _id, ref, alt in sorted(recs, key=lambda r: r[0], reverse=True):
+                if pos0 < 0 or pos0 + len(ref) > len(chrom):
+                    raise ValueError(f"{name}: variant at 1-based {pos0 + 1} runs past the sequence")
+                expect = ref if check_ref and ref else None
+                chrom.replace(pos0, pos0 + len(ref), alt, expect=expect, method="VCF", reason=f"variant {_id}")
+                applied += 1
+        return applied
 
     def knockout(self, feature: str, **meta: Any) -> int:
         """Delete a whole feature (e.g. a gene) from its chromosome. Returns the edit id."""

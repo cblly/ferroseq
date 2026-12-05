@@ -16,6 +16,9 @@
 - `.gframe` save format (FASTA + `.fai`, Parquet, JSON manifest) via `write` / `fs.read_geneframe`,
   with `verify()` to check the edit log rewinds to the reference. Exports: `to_fasta`, `to_vcf`, `to_gff`.
 - `copy_gene` / `copy_region`: copy a gene or any region (even half a chromosome) into another
+- `translocate` (cut-and-paste a region between or within chromosomes), `mask_region` (soft/hard
+  masking), `find_sites` (locate a motif: restriction sites, CRISPR targets, PAM; both strands,
+  mismatches) and `apply_vcf` (apply a VCF's variants as edits; the inverse of `to_vcf`).
   chromosome, or within one. The edit engine is a Rust piece table whose pieces share memory, so a
   copy takes ~6 µs whatever its length.
 

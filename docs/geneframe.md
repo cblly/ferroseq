@@ -39,6 +39,8 @@ slices) and refer to the sequence as it is now, after earlier edits.
 | `delete(start, end)` | remove `[start, end)` |
 | `replace(start, end, seq)` | swap a span for a sequence of any length (allele replacement) |
 | `invert(start, end)` | reverse-complement a span in place |
+| `translocate(src, s, e, dest, pos)` | move (cut & paste) a region between or within chromosomes |
+| `mask_region(chrom, s, e)` | soft- (lowercase) or hard- (N) mask a region |
 
 Every method accepts the edit labels `method`, `reason`, `author` and `tags`, and returns the
 edit's id. `expect=` makes the edit refuse to run unless the bases there are what you think:
@@ -67,6 +69,28 @@ microseconds whatever its length. Edits to either chromosome afterwards don't af
 
 Edits go into a piece table written in Rust, so each costs microseconds however long the
 chromosome is.
+
+### Moving, masking, finding sites and applying variants
+
+```python
+# move (cut and paste) a region to another chromosome, or within one
+gf.translocate("chr1", 1_000_000, 1_050_000, "chr2", 0)
+
+# mask a region: soft = lowercase (repeat-masker style), hard = N
+gf.mask_region("chr1", 500, 2_000, style="soft")
+
+# find every occurrence of a motif (restriction sites, CRISPR targets, PAM)
+gf.find_sites("chr1", "GAATTC", both_strands=True)        # EcoRI
+gf.find_sites("chr1", "NGG", both_strands=True)           # SpCas9 PAM
+gf.find_sites("chr1", "GAATTC", max_mismatches=1)         # allow one mismatch
+
+# apply variants from a VCF (reference coordinates); the inverse of to_vcf
+gf.apply_vcf("variants.vcf")
+```
+
+`find_sites` returns a DataFrame (`chrom`, `start`, `end`, `strand`, `matched`). `translocate` is
+recorded as an insert plus a delete, so `undo(2)` reverses it. `apply_vcf` applies each chromosome's
+variants from the 3' end back, so every `POS` lands correctly, and round-trips with `to_vcf`.
 For many edits at once, pass a table to `gf.apply_edits(df)` (columns `chrom`, `op`, `start`,
 `end`, `alt`, plus optional labels).
 

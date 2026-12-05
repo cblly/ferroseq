@@ -419,3 +419,97 @@ def test_copied_bases_have_no_reference_position(tmp_path):
     assert gf.edits["ref_start"].to_list() == [5, None]
     with pytest.warns(UserWarning, match="stacked"):
         assert gf.to_vcf(tmp_path / "c.vcf") == 1
+
+
+# ------------------------------------------------------------------ translocation
+def test_translocate_between_and_within_chromosomes():
+    rng = random.Random(21)
+    seqs = _genome(rng, 2, 400)
+    gf = fs.GeneFrame.from_sequences(seqs, **LABELS)
+    gf.translocate("chr1", 100, 150, "chr2", 200, method="in silico")
+    assert gf["chr1"].sequence == seqs["chr1"][:100] + seqs["chr1"][150:]
+    assert gf["chr2"].sequence == seqs["chr2"][:200] + seqs["chr1"][100:150] + seqs["chr2"][200:]
+    ops = gf.edits.select("op", "source").rows()
+    assert ops == [("insert", "chr1:100-150(+)"), ("delete", None)]
+    gf.undo(2)
+    assert {c.name: c.sequence for c in gf} == seqs
+    # within one chromosome, paste downstream of the cut
+    gf.translocate("chr1", 10, 20, "chr1", 300)
+    naive = seqs["chr1"]
+    naive = naive[:10] + naive[20:]
+    naive = naive[: 300 - 10] + seqs["chr1"][10:20] + naive[300 - 10 :]
+    assert gf["chr1"].sequence == naive
+    # within one chromosome, paste upstream of the cut
+    gf2 = fs.GeneFrame.from_sequences(seqs, **LABELS)
+    gf2.translocate("chr1", 200, 260, "chr1", 50)
+    n2 = seqs["chr1"]
+    n2 = n2[:50] + seqs["chr1"][200:260] + n2[50:200] + n2[260:]
+    assert gf2["chr1"].sequence == n2
+    with pytest.raises(ValueError, match="into itself"):
+        gf2.translocate("chr2", 10, 100, "chr2", 50)
+
+
+# ------------------------------------------------------------------ masking
+def test_mask_region_soft_and_hard():
+    gf = fs.GeneFrame.from_sequences({"chr1": "ACGTACGTACGT"}, **LABELS)
+    gf.mask_region("chr1", 2, 6, style="soft")  # G,T,A,C -> g,t,a,c
+    gf.mask_region("chr1", 8, 10, style="hard")  # A,C -> N,N
+    assert gf["chr1"].sequence == "ACgtacGTNNGT"
+    assert gf["chr1"].fetch(2, 6) == "gtac"
+    gf.undo(2)
+    assert gf["chr1"].sequence == "ACGTACGTACGT"
+    with pytest.raises(ValueError, match="style"):
+        gf.mask_region("chr1", 0, 2, style="rainbow")
+
+
+# ------------------------------------------------------------------ site finding
+def test_find_sites_restriction_and_strands():
+    #            0         1         2
+    #            0123456789012345678901234567
+    gf = fs.GeneFrame.from_sequences({"chr1": "AAGAATTCAAAAGANTCAAAGAWTC"}, **LABELS)
+    hits = gf.find_sites("chr1", "GAATTC")  # EcoRI, palindrome
+    assert hits.select("start", "end", "strand", "matched").rows() == [(2, 8, "+", "GAATTC")]
+    # degenerate motif on both strands
+    rc = fs.GeneFrame.from_sequences({"chr1": "GGGGAATTCCCC" + "GAATTC"}, **LABELS)
+    two = rc.find_sites("chr1", "GAATTC", both_strands=True)
+    assert two["start"].to_list() == [3, 12]
+    # mismatch search
+    mm = gf.find_sites("chr1", "GAATTC", max_mismatches=1)
+    assert 2 in mm["start"].to_list()
+    assert gf.find_sites("chr1", "TTTTTT").height == 0
+
+
+# ------------------------------------------------------------------ VCF round trip
+def test_apply_vcf_round_trips_with_to_vcf(tmp_path):
+    rng = random.Random(22)
+    seqs = _genome(rng, 3, 500)
+    gf = fs.GeneFrame.from_sequences(seqs, assembly="r1", **{k: v for k, v in LABELS.items() if k != "assembly"})
+    c = gf["chr2"]
+    c.substitute(100, "T", expect=c.fetch(100, 101))
+    c.delete(200, 210)
+    c.insert(300, "GGGG")
+    gf["chr1"].substitute(0, "N" if seqs["chr1"][0] != "N" else "A")
+    vcf = tmp_path / "v.vcf"
+    n = gf.to_vcf(vcf)
+    assert n == 4
+    fresh = fs.GeneFrame.from_sequences(seqs, assembly="r1", **{k: v for k, v in LABELS.items() if k != "assembly"})
+    applied = fresh.apply_vcf(vcf)
+    assert applied == 4
+    assert {c.name: c.sequence for c in fresh} == {c.name: c.sequence for c in gf}
+
+
+def test_apply_vcf_checks_ref_and_matches_aliases(tmp_path):
+    gf = fs.GeneFrame.from_sequences(
+        {"chr1": "ACGTACGTAC"}, chromosome_labels={"chr1": {"aliases": ["1"]}}, **LABELS
+    )
+    vcf = tmp_path / "v.vcf"
+    vcf.write_text("##fileformat=VCFv4.3\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                   "1\t3\trs1\tG\tT\t.\tPASS\t.\n9\t1\trs2\tA\tAAA\t.\tPASS\t.\n")
+    with pytest.warns(UserWarning, match="not in this GeneFrame"):
+        applied = gf.apply_vcf(vcf)
+    assert applied == 1
+    assert gf["chr1"].sequence == "ACTTACGTAC"
+    bad = tmp_path / "bad.vcf"
+    bad.write_text("1\t3\tx\tA\tT\t.\t.\t.\n")  # REF says A but the base is G
+    with pytest.raises(ValueError, match="holds"):
+        gf.apply_vcf(bad)
