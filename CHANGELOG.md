@@ -15,6 +15,9 @@
   `edited` or `deleted`. `gene_sequence`, `feature_sequences` (strand-aware, ready for `.seq`).
 - `.gframe` save format (FASTA + `.fai`, Parquet, JSON manifest) via `write` / `fs.read_geneframe`,
   with `verify()` to check the edit log rewinds to the reference. Exports: `to_fasta`, `to_vcf`, `to_gff`.
+- `copy_gene` / `copy_region`: copy a gene or any region (even half a chromosome) into another
+  chromosome, or within one. The edit engine is a Rust piece table whose pieces share memory, so a
+  copy takes ~6 µs whatever its length.
 
 ## 0.1.0 (2026-11-30)
 

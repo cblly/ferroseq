@@ -232,4 +232,5 @@ EDIT_SCHEMA = {
     "author": "String",
     "timestamp": "String",
     "tags": "List[String]",
+    "source": "String",  # for copies: where the inserted bases came from, e.g. "chr1:100-200(+)"
 }

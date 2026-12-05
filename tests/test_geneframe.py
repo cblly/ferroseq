@@ -364,3 +364,58 @@ def test_feature_coordinates_match_naive_model():
         assert r["start"] <= surviving[0] and surviving[-1] < r["end"], r
         intact = len(surviving) == 50 and surviving[-1] - surviving[0] == 49
         assert (r["status"] == "intact") == intact, r
+
+
+# ------------------------------------------------------------------ copying between chromosomes
+def test_copy_gene_between_chromosomes(tmp_path):
+    rng = random.Random(11)
+    seqs = _genome(rng, 2, 400)
+    gf = fs.GeneFrame.from_sequences(seqs, **LABELS)
+    gf.add_features(pl.DataFrame({"chrom": ["chr1"], "start": [100], "end": [160], "strand": ["-"],
+                                  "type": ["gene"], "name": ["Tyr"]}))
+    gf.copy_gene("Tyr", "chr2", 200, method="in silico")
+    assert gf["chr2"].sequence == seqs["chr2"][:200] + seqs["chr1"][100:160] + seqs["chr2"][200:]
+    assert gf["chr1"].sequence == seqs["chr1"]  # the source is untouched
+    rec = gf.edits.row(0, named=True)
+    assert (rec["op"], rec["source"], rec["alt"]) == ("insert", "chr1:100-160(+)", seqs["chr1"][100:160])
+    assert rec["reason"] == "copy of Tyr"
+    gf.copy_gene("Tyr", "chr2", 0, orientation="flip")
+    assert gf["chr2"].fetch(0, 60) == fs.geneframe.reverse_complement(seqs["chr1"][100:160].encode()).decode()
+    # editing the copy later must not change the source, and vice versa
+    gf["chr2"].substitute(70, "N")
+    gf["chr1"].substitute(101, "N")
+    assert gf["chr2"].fetch(60 + 200 + 1, 60 + 200 + 2) == seqs["chr1"][101]
+    # save, reload, rewind
+    gf.write(tmp_path / "c.gframe")
+    back = fs.read_geneframe(tmp_path / "c.gframe")
+    assert back["chr2"].sequence == gf["chr2"].sequence
+    assert back.edits["source"].to_list()[:2] == ["chr1:100-160(+)", "chr1:100-160(-)"]
+    assert back.verify() == {"chr1": True, "chr2": True}
+    back.undo(4)
+    assert {c.name: c.sequence for c in back} == seqs
+
+
+def test_copy_half_a_chromosome_and_within_one():
+    rng = random.Random(12)
+    seqs = _genome(rng, 2, 1000)
+    gf = fs.GeneFrame.from_sequences(seqs, **LABELS)
+    gf.copy_region("chr1", 0, 500, "chr2", 500)
+    assert gf["chr2"].sequence == seqs["chr2"][:500] + seqs["chr1"][:500] + seqs["chr2"][500:]
+    gf.copy_region("chr1", 10, 20, "chr1", 5)  # tandem copy inside the same chromosome
+    assert gf["chr1"].sequence == seqs["chr1"][:5] + seqs["chr1"][10:20] + seqs["chr1"][5:]
+    assert gf["chr1"].fetch(5, 6) == seqs["chr1"][10]
+    with pytest.raises(IndexError):
+        gf.copy_region("chr1", 0, 5000, "chr2", 0)
+    with pytest.raises(IndexError):
+        gf.copy_region("chr1", 0, 5, "chr2", 99_999)
+    gf.undo(2)
+    assert {c.name: c.sequence for c in gf} == seqs
+
+
+def test_copied_bases_have_no_reference_position(tmp_path):
+    gf = fs.GeneFrame.from_sequences({"chr1": "ACGTACGTAC", "chr2": "TTTTTTTTTT"}, **LABELS)
+    gf.copy_region("chr1", 0, 4, "chr2", 5)
+    gf["chr2"].substitute(6, "G")  # inside the copied bases: not a reference position
+    assert gf.edits["ref_start"].to_list() == [5, None]
+    with pytest.warns(UserWarning, match="stacked"):
+        assert gf.to_vcf(tmp_path / "c.vcf") == 1

@@ -27,7 +27,7 @@ from typing import Any, Callable, Optional, Union
 
 import polars as pl
 
-from ferroseq.geneframe._pieces import PieceTable
+from ferroseq._internal import PieceTable, Segment
 from ferroseq.geneframe.labels import (
     EDIT_OPS,
     FORMAT_NAME,
@@ -64,6 +64,7 @@ _EDIT_POLARS_SCHEMA = {
     "author": pl.String,
     "timestamp": pl.String,
     "tags": pl.List(pl.String),
+    "source": pl.String,
 }
 _FEATURE_BASE = {
     "chrom": pl.String,
@@ -281,9 +282,9 @@ class Chromosome:
 
     def reference(self, start: int = 0, end: Optional[int] = None) -> str:
         """Bases of the *unedited* reference, in reference coordinates."""
-        orig = self._pieces().original
-        end = len(orig) if end is None else end
-        return orig[start:end].decode("ascii")
+        table = self._pieces()
+        end = table.original_length if end is None else end
+        return table.original_slice(start, end).decode("ascii")
 
     def _check_span(self, start: int, end: int) -> None:
         n = len(self)
@@ -442,7 +443,7 @@ class GeneFrame:
             lab["reference_name"] = src.labels.ref_name
         lab.pop("name", None)
         desc = lab.pop("description", None)
-        chrom = self._add(new_name, src._pieces().original, desc, lab, None)
+        chrom = self._add(new_name, b"", desc, lab, None, table=src._pieces().reference_copy())
         chrom.reference_md5 = src.reference_md5
         return chrom
 
@@ -467,10 +468,11 @@ class GeneFrame:
         lab.validate()
         return lab
 
-    def _add(self, name, seq: bytes, desc, given, loader) -> Chromosome:
+    def _add(self, name, seq: bytes, desc, given, loader, table: Optional[PieceTable] = None) -> Chromosome:
         lab = self._make_labels(name, desc, given)
-        chrom = Chromosome(self, lab, len(seq), loader)  # loader None: lives only in memory
-        chrom._table = PieceTable(seq)
+        table = PieceTable(seq) if table is None else table
+        chrom = Chromosome(self, lab, len(table), loader)  # loader None: lives only in memory
+        chrom._table = table
         self._chroms[name] = chrom
         return chrom
 
@@ -487,13 +489,13 @@ class GeneFrame:
             return PieceTable(stored)
         undo = PieceTable(stored)
         for r in reversed(edits[: chrom._baked]):
-            undo.replace(r["start"], r["start"] + len(r["alt"]), r["ref"].encode("ascii"))
+            undo.replace(r["start"], r["start"] + len(r["alt"]), r["ref"])
         reference = undo.to_bytes()
         if chrom.reference_md5 and hashlib.md5(reference).hexdigest() != chrom.reference_md5:
             raise ValueError(f"{chrom.name}: rewinding the edit log does not give the reference (md5 mismatch)")
         table = PieceTable(reference)
         for r in edits:
-            table.replace(r["start"], r["end"], r["alt"].encode("ascii"))
+            table.replace(r["start"], r["end"], _b(r["alt"]))
         return table
 
     # -------------------------------------------------------------- container protocol
@@ -568,7 +570,7 @@ class GeneFrame:
     @property
     def edits(self) -> pl.DataFrame:
         """The edit log, oldest first."""
-        return pl.DataFrame(self._log, schema=_EDIT_POLARS_SCHEMA)
+        return pl.DataFrame([_public(r) for r in self._log], schema=_EDIT_POLARS_SCHEMA)
 
     @property
     def features(self) -> pl.DataFrame:
@@ -684,6 +686,41 @@ class GeneFrame:
         ]
         return f.with_columns(sequence=pl.Series(seqs, dtype=pl.String))
 
+    def copy_region(
+        self, source: str, start: int, end: int, dest: str, pos: int, *, strand: str = "+", **meta: Any
+    ) -> int:
+        """Insert a copy of ``source[start, end)`` into ``dest`` before ``pos`` (``dest`` may be
+        ``source``). ``strand="-"`` inserts the reverse complement. Logged as an ``insert`` whose
+        ``source`` column records where the bases came from. Returns the edit id.
+
+        The chromosome shares the source's memory, so the copy takes microseconds whatever its
+        length. The edit log keeps a snapshot of the inserted bases that shares the same memory.
+        """
+        src, dst = self[source], self[dest]
+        if strand not in ("+", "-"):
+            raise ValueError("strand must be '+' or '-'")
+        if end <= start:
+            raise ValueError("copy needs end > start")
+        src._check_span(start, end)
+        dst._check_span(pos, pos)
+        meta.setdefault("reason", f"copy of {src.name}:{start}-{end}({strand})")
+        return self._edit(dst, "insert", pos, pos, None, None, meta, copy=(src, start, end, strand == "-"))
+
+    def copy_gene(self, feature: str, dest: str, pos: int, *, orientation: str = "same", **meta: Any) -> int:
+        """Insert a copy of a gene (found by name or id) into ``dest`` before ``pos``.
+
+        ``orientation="same"`` keeps the gene's orientation relative to the chromosome (a minus-strand
+        gene stays minus-strand); ``"flip"`` inserts the reverse complement. Returns the edit id.
+        """
+        f = self.locate(feature)
+        if f["end"] <= f["start"]:
+            raise ValueError(f"{feature} has been deleted")
+        if orientation not in ("same", "flip"):
+            raise ValueError("orientation must be 'same' or 'flip'")
+        meta.setdefault("reason", f"copy of {feature}")
+        strand = "-" if orientation == "flip" else "+"
+        return self.copy_region(f["chrom"], f["start"], f["end"], dest, pos, strand=strand, **meta)
+
     def knockout(self, feature: str, **meta: Any) -> int:
         """Delete a whole feature (e.g. a gene) from its chromosome. Returns the edit id."""
         f = self.locate(feature)
@@ -693,7 +730,11 @@ class GeneFrame:
         return self[f["chrom"]].delete(f["start"], f["end"], **meta)
 
     # -------------------------------------------------------------- the edit engine
-    def _edit(self, chrom: Chromosome, op: str, start: int, end: int, alt: bytes, expect, meta) -> int:
+    def _edit(
+        self, chrom: Chromosome, op: str, start: int, end: int, alt: bytes, expect, meta, copy=None
+    ) -> int:
+        """Apply and log one edit. ``copy=(source_chromosome, start, end, reverse_complement)``
+        inserts by sharing the source's memory instead of copying ``alt`` into the chromosome."""
         unknown = set(meta) - {"method", "reason", "author", "tags"}
         if unknown:
             raise TypeError(f"unexpected edit label(s) {sorted(unknown)}; use method, reason, author, tags")
@@ -710,14 +751,20 @@ class GeneFrame:
         ref_span = table.reference_span(start, end)
         anchor = None
         if ref_span is not None:
-            orig = table.original
             rs, re_ = ref_span
-            anchor = orig[rs - 1 : rs] if rs > 0 else orig[re_ : re_ + 1]
+            anchor = table.original_slice(rs - 1, rs) if rs > 0 else table.original_slice(re_, re_ + 1)
+        alt_len = len(alt) if copy is None else copy[2] - copy[1]
         hit: list[str] = []
         parts = self._current_parts() if self._features.height else {}
         if chrom.name in parts:
-            parts[chrom.name], hit = _shift(parts[chrom.name], op, start, end, len(alt))
-        table.replace(start, end, alt)
+            parts[chrom.name], hit = _shift(parts[chrom.name], op, start, end, alt_len)
+        if copy is None:
+            table.replace(start, end, alt)
+            source = None
+        else:  # shares memory; the log keeps a zero-copy snapshot of the inserted bases
+            src, a, b, rc = copy
+            alt = table.copy_from(src._pieces(), a, b, start, rc)
+            source = f"{src.name}:{a}-{b}({'-' if rc else '+'})"
         from ferroseq.geneframe.labels import _now
 
         rec = {
@@ -726,9 +773,9 @@ class GeneFrame:
             "op": op,
             "start": start,
             "end": end,
-            "ref": current.decode("ascii"),
-            "alt": alt.decode("ascii"),
-            "length_change": len(alt) - (end - start),
+            "ref": current,  # bytes in memory; strings in the edits table and on disk
+            "alt": alt,
+            "length_change": alt_len - (end - start),
             "ref_chrom": chrom.labels.ref_name,
             "ref_start": None if ref_span is None else ref_span[0],
             "ref_end": None if ref_span is None else ref_span[1],
@@ -739,6 +786,7 @@ class GeneFrame:
             "author": meta.get("author", self.labels.created_by),
             "timestamp": _now(),
             "tags": list(tags),
+            "source": source,
         }
         self._log.append(rec)
         self._next_id += 1
@@ -776,8 +824,8 @@ class GeneFrame:
             r = self._log.pop()
             if chrom._baked > chrom.n_edits:  # undid an edit already in the stored file
                 chrom._loader, chrom._baked = None, 0  # memory-only until saved again
-            table.replace(r["start"], r["start"] + len(r["alt"]), r["ref"].encode("ascii"))
-            undone.append(r)
+            table.replace(r["start"], r["start"] + len(r["alt"]), r["ref"])
+            undone.append(_public(r))
         self._current = None
         return undone
 
@@ -806,7 +854,7 @@ class GeneFrame:
                 c.reference_md5 = hashlib.md5(c._pieces().original).hexdigest()
             rewound = PieceTable(c._pieces().to_bytes())
             for r in reversed([r for r in self._log if r["chrom"] == c.name]):
-                rewound.replace(r["start"], r["start"] + len(r["alt"]), r["ref"].encode("ascii"))
+                rewound.replace(r["start"], r["start"] + len(r["alt"]), r["ref"])
             out[c.name] = hashlib.md5(rewound.to_bytes()).hexdigest() == c.reference_md5
         return out
 
@@ -955,7 +1003,7 @@ class GeneFrame:
             if r["ref_start"] is None:
                 skipped += 1
                 continue
-            ref, alt, rs = r["ref"], r["alt"], r["ref_start"]
+            ref, alt, rs = r["ref"].decode("ascii"), _b(r["alt"]).decode("ascii"), r["ref_start"]
             if len(ref) == len(alt) and ref:
                 pos, vref, valt = rs + 1, ref, alt
             elif r["ref_anchor"] is None:
@@ -1003,6 +1051,16 @@ class GeneFrame:
             for chrom_, pos, id_, ref, alt, info in recs:
                 fh.write(f"{chrom_}\t{pos}\t{id_}\t{ref}\t{alt}\t.\tPASS\t{info}\n")
         return len(recs)
+
+
+def _public(r: Mapping[str, Any]) -> dict[str, Any]:
+    """A log record with its sequences as strings."""
+    return {**r, "ref": r["ref"].decode("ascii"), "alt": _b(r["alt"]).decode("ascii")}
+
+
+def _b(seq: Union[bytes, Segment]) -> bytes:
+    """Log sequences are bytes, or zero-copy Segments for copies."""
+    return seq if isinstance(seq, bytes) else seq.to_bytes()
 
 
 def _vcf_escape(s: str) -> str:
@@ -1115,7 +1173,10 @@ def read_geneframe(path: PathLike) -> GeneFrame:
     if not index:
         index = {n: (ln, s, e) for n, _, ln, s, e in _scan_fasta(fasta)}
     edits = pl.read_parquet(path / files["edits"])
-    gf._log = edits.to_dicts()
+    gf._log = [
+        {**r, "ref": r["ref"].encode("ascii"), "alt": r["alt"].encode("ascii"), "source": r.get("source")}
+        for r in edits.to_dicts()
+    ]
     gf._next_id = (max(r["edit_id"] for r in gf._log) + 1) if gf._log else 1
     for entry in manifest["chromosomes"]:
         entry = dict(entry)

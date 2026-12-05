@@ -52,7 +52,21 @@ gf.knockout("Mc1r", method="CRISPR-Cas9")      # delete a whole gene
 gf.undo()                                      # take back the last edit
 ```
 
-Edits go into a piece table, so each costs microseconds however long the chromosome is.
+### Copying genes and regions between chromosomes
+
+```python
+gf.copy_gene("Tyr", "chr2", 100_000_000)                 # a gene, into another chromosome
+gf.copy_gene("Tyr", "chr2", 5_000, orientation="flip")   # reverse-complemented
+gf.copy_region("chr1", 0, len(gf["chr1"]) // 2, "chr2", 0)   # half a chromosome
+gf.copy_region("chr3", 1_000, 5_000, "chr3", 5_000)      # tandem duplication
+```
+
+Copies are logged as `insert` edits whose `source` column says where the bases came from
+(`chr1:0-97500000(+)`). The new chromosome shares the source's memory, so the copy takes
+microseconds whatever its length. Edits to either chromosome afterwards don't affect the other.
+
+Edits go into a piece table written in Rust, so each costs microseconds however long the
+chromosome is.
 For many edits at once, pass a table to `gf.apply_edits(df)` (columns `chrom`, `op`, `start`,
 `end`, `alt`, plus optional labels).
 
@@ -141,7 +155,7 @@ To model two homologous copies separately, add a second haplotype:
 
 ```python
 gf["chr7"].labels.haplotype = 1
-gf.duplicate_chromosome("chr7", "chr7_hap2", haplotype=2)   # shares memory until edited
+gf.duplicate_chromosome("chr7", "chr7_hap2", haplotype=2)   # shares the reference's memory
 gf["chr7_hap2"].substitute(1000, "A")                       # heterozygous edit
 ```
 
@@ -154,7 +168,8 @@ gf["chr7_hap2"].substitute(1000, "A")                       # heterozygous edit
 
 `edit_id`, `chrom`, `op`, `start`, `end`, `ref` (bases removed), `alt` (bases inserted),
 `length_change`, `ref_chrom`, `ref_start`, `ref_end`, `ref_anchor`, `features` (features the edit
-touched), `method`, `reason`, `author`, `timestamp`, `tags`.
+touched), `method`, `reason`, `author`, `timestamp`, `tags`, `source` (for copies: where the bases
+came from).
 
 Labels are ordinary attributes: change them directly, then `gf.validate()` checks them all (saving
 validates too).
