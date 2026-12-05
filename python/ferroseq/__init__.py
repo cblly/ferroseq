@@ -36,6 +36,7 @@ from ferroseq.io import (
     write_fastq,
 )
 from ferroseq.stats import stats
+from ferroseq.geneframe import ChromosomeLabels, GeneFrame, GeneFrameLabels, read_geneframe
 
 from ferroseq._lazy_pandas import register_pandas_accessor_when_imported
 
@@ -137,6 +138,9 @@ def show_versions() -> None:
 
 
 __all__ = [
+    "ChromosomeLabels",
+    "GeneFrame",
+    "GeneFrameLabels",
     "SUPPORTED_TABLES",
     "__version__",
     "filter_reads",
@@ -146,6 +150,7 @@ __all__ = [
     "read_fasta",
     "read_fastq",
     "read_fastx",
+    "read_geneframe",
     "scan_fasta",
     "scan_fastq",
     "scan_fastx",

@@ -2,6 +2,7 @@
 
 mod expressions;
 mod io;
+mod pieces;
 
 use pyo3::prelude::*;
 use pyo3_polars::PolarsAllocator;
@@ -14,6 +15,8 @@ static ALLOC: PolarsAllocator = PolarsAllocator::new();
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<io::FastxBatches>()?;
     m.add_class::<io::FastxWriter>()?;
+    m.add_class::<pieces::PieceTable>()?;
+    m.add_class::<pieces::Segment>()?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add(
         "SUPPORTED_TABLES",
