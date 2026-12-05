@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cblly/ferroseq/geneframe.schema.json",
+  "title": "GeneFrame manifest (ferroseq.geneframe 1.x)",
+  "description": "manifest.json of a saved .gframe directory: labels for the GeneFrame and each chromosome. Sequences are in sequences.fa, annotations in features.parquet and the edit log in edits.parquet. Coordinates are 0-based, half-open.",
+  "type": "object",
+  "required": [
+    "format",
+    "format_version",
+    "labels",
+    "chromosomes",
+    "files"
+  ],
+  "properties": {
+    "format": {
+      "const": "ferroseq.geneframe"
+    },
+    "format_version": {
+      "type": "string",
+      "pattern": "^1\\.\\d+$"
+    },
+    "written_by": {
+      "type": "string"
+    },
+    "coordinates": {
+      "const": "0-based, half-open"
+    },
+    "labels": {
+      "$ref": "#/$defs/GeneFrameLabels"
+    },
+    "chromosomes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ChromosomeEntry"
+      }
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "chromosomes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "features": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edits": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "required": [
+        "sequences",
+        "features",
+        "edits"
+      ],
+      "properties": {
+        "sequences": {
+          "type": "string"
+        },
+        "features": {
+          "type": "string"
+        },
+        "edits": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "GeneFrameLabels": {
+      "type": "object",
+      "required": [
+        "name",
+        "species"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "species": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Scientific name"
+        },
+        "common_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "taxon_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "NCBI Taxonomy ID"
+        },
+        "strain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sample_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sex": {
+          "enum": [
+            "female",
+            "male",
+            "hermaphrodite",
+            "mixed",
+            "unknown",
+            "not applicable"
+          ]
+        },
+        "ploidy": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "assembly": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assembly_accession": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^GC[AF]_\\d{9}\\.\\d+$"
+        },
+        "reference_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created": {
+          "type": "string",
+          "description": "ISO 8601 timestamp"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "extra": {
+          "type": "object"
+        }
+      }
+    },
+    "ChromosomeEntry": {
+      "type": "object",
+      "required": [
+        "name",
+        "role",
+        "topology",
+        "length",
+        "md5"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[!-~]+$"
+        },
+        "role": {
+          "enum": [
+            "autosome",
+            "sex",
+            "mitochondrial",
+            "plastid",
+            "unlocalized",
+            "unplaced",
+            "plasmid",
+            "other"
+          ]
+        },
+        "topology": {
+          "enum": [
+            "linear",
+            "circular"
+          ]
+        },
+        "copy_number": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "haplotype": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "reference_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[!-~]+$"
+        },
+        "accession": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "extra": {
+          "type": "object"
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "md5": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "MD5 of the current sequence"
+        },
+        "reference_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reference_md5": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "MD5 of the unedited reference sequence"
+        }
+      }
+    }
+  }
+}

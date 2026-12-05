@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### GeneFrames (new)
+- `fs.GeneFrame`: a whole genome held chromosome by chromosome (2 or 200+), opened lazily from FASTA
+  (uses a `.fai` if present) so each chromosome is read only when first used.
+- Logged, reversible edits per chromosome: `substitute`, `insert`, `delete`, `replace`, `invert`,
+  plus `knockout(gene)`, `apply_edits(table)` and `undo()`. Each edit records method, reason, author,
+  tags, timestamp, the bases removed, and its position in the reference.
+- Label structure for GeneFrames (species, taxon, strain, sex, ploidy, assembly…), chromosomes
+  (role, topology, copy number, haplotype, aliases…), features and edits, with validation and a
+  JSON Schema (`ferroseq/geneframe/geneframe.schema.json`).
+- Annotations (`read_gff`, `add_features`) follow edits: coordinates shift and features are marked
+  `edited` or `deleted`. `gene_sequence`, `feature_sequences` (strand-aware, ready for `.seq`).
+- `.gframe` save format (FASTA + `.fai`, Parquet, JSON manifest) via `write` / `fs.read_geneframe`,
+  with `verify()` to check the edit log rewinds to the reference. Exports: `to_fasta`, `to_vcf`, `to_gff`.
+
 ## 0.1.0 (2026-11-30)
 
 ### Library

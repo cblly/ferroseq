@@ -99,6 +99,25 @@ seqkit on randomised files. Two things to know: seqkit's table printer sometimes
 (quartile 12.5 shows as `12`), and seqkit before 2.15 computed `N50_num` (L50) by counting distinct
 lengths rather than records — ferroseq uses the corrected definition seqkit adopted in 2.15.
 
+## GeneFrames: editable, labelled genomes
+
+Hold a whole genome chromosome by chromosome, label it (species, strain, sex, assembly; each
+chromosome's role, copy number, haplotype), edit it with a full audit log, and keep gene
+annotations in step with the edits:
+
+```python
+gf = fs.GeneFrame.from_fasta("GRCm39.fa", species="Mus musculus", taxon_id=10090, assembly="GRCm39")
+gf.read_gff("GRCm39.gff3.gz")
+gf["chr7"].substitute(1_000_000, "T", expect="G", method="base editor", reason="albino allele")
+gf.knockout("Mc1r", method="CRISPR-Cas9")
+gf.edits                      # who, what, why, where in the reference
+gf.write("line3.gframe")      # FASTA + Parquet + JSON; fs.read_geneframe() reopens it lazily
+gf.to_vcf("line3.vcf")
+```
+
+See [docs/geneframe.md](docs/geneframe.md) for the edit operations, the save format and the full
+label structure.
+
 ## Command line
 
 `ferroseq <command> [input] [-o output]` — inputs and outputs default to stdin/stdout, `.gz` outputs
